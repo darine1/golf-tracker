@@ -4,6 +4,7 @@
 # api/.env.example lists every variable the app needs (no real values).
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 
 
 class Settings(BaseSettings):
@@ -18,6 +19,21 @@ class Settings(BaseSettings):
     # Format: postgresql+psycopg://USER:PASSWORD@HOST:PORT/DBNAME
     # (+psycopg tells SQLAlchemy to use the psycopg 3 driver).
     database_url: str
+
+    # --- Auth (Step 4: AUTH-6, SEC-2, SEC-7) ---
+
+    # Key that signs access tokens (HS256). Anyone holding it can mint valid
+    # tokens, so it lives only in .env / server env vars, never in the repo.
+    # min_length makes the app refuse to start with a short, weak secret.
+    jwt_secret: str = Field(min_length=32)
+
+    # Access tokens can't be revoked once issued, so they're short-lived:
+    # a leaked one stops working on its own after this many minutes.
+    access_token_minutes: int = 15
+
+    # Refresh tokens keep the user logged in. They're rotated on every use
+    # and only their SHA-256 hash is stored, so they can be revoked.
+    refresh_token_days: int = 30
 
 
 # One shared instance; import it as `from app.core.config import settings`.
