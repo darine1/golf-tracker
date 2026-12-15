@@ -1,0 +1,24 @@
+# --- Secrets: never commit these ---
+.env
+.env.*
+!.env.example
+
+# --- Python (api/) ---
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# --- Node / Expo (mobile/) ---
+node_modules/
+.expo/
+dist/
+web-build/
+
+# Native folders Expo generates; EAS rebuilds them in the cloud
+mobile/ios/
+mobile/android/
+
+# --- OS / editor clutter ---
+.DS_Store
+Thumbs.db
