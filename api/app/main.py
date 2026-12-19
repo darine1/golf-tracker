@@ -3,7 +3,7 @@
 
 from fastapi import FastAPI
 
-from app.routers import auth, health
+from app.routers import auth, health, me
 
 # title/version show on the auto-generated docs page at /docs.
 app = FastAPI(title="Golf Tracker API", version="0.1.0")
@@ -14,3 +14,5 @@ app = FastAPI(title="Golf Tracker API", version="0.1.0")
 app.include_router(health.router, prefix="/v1")
 # Sign-up and login: /v1/auth/register, /v1/auth/login (Step 4).
 app.include_router(auth.router, prefix="/v1")
+# The logged-in user's account: GET /v1/me (Step 4).
+app.include_router(me.router, prefix="/v1")

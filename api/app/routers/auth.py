@@ -27,6 +27,8 @@ from app.models.auth_identity import AuthIdentity
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from sqlalchemy import select, update
+from app.schemas.auth import LoginRequest, RefreshRequest, RegisterRequest, TokenResponse
 
 # Mounted under /v1 in main.py, so these become /v1/auth/...
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -133,4 +135,60 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
 
     tokens = _issue_tokens(db, user.id)
     db.commit()  # new refresh token (and any rehash) saved together
+    return tokens
+
+# Same idea as INVALID_LOGIN: unknown, used, revoked and expired tokens
+# all get this one answer, so a caller learns nothing about which it was.
+INVALID_REFRESH = "Invalid or expired refresh token."
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh(body: RefreshRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    """AUTH-6: swap a refresh token for a new pair. Each token works once."""
+    now = datetime.now(timezone.utc)
+
+    # Look up by hash: the raw token was never stored (SEC-7).
+    # with_for_update() locks the row until we commit, so two requests
+    # racing with the same token can't both get through the check below.
+    stored = db.scalar(
+        select(RefreshToken)
+        .where(RefreshToken.token_hash == hash_refresh_token(body.refresh_token))
+        .with_for_update()
+    )
+
+    def reject() -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=INVALID_REFRESH,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if stored is None:
+        raise reject()
+
+    if stored.revoked_at is not None:
+        # REUSE: this token was already rotated (or logged out), yet someone
+        # is presenting it again, so a copy exists. We can't tell the thief
+        # from the real user, so kill every live token in the family; both
+        # must log in again (SEC-7).
+        db.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.family_id == stored.family_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        db.commit()  # commit the family revoke even though we return 401
+        raise reject()
+
+    if stored.expires_at <= now:
+        raise reject()
+
+    # Rotate: retire this token and issue the next one in the same family.
+    # Each new token gets a fresh 30 days, so an active user stays logged
+    # in; one who doesn't open the app for 30 days has to log in again.
+    stored.revoked_at = now
+    tokens = _issue_tokens(db, stored.user_id, family_id=stored.family_id)
+    db.commit()  # retire old + save new in one transaction
     return tokens
